@@ -5,7 +5,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { ShoppingBag, AlertCircle, ExternalLink, User, LogOut, Mail, Lock, Chrome, X, Gift, Phone, Image as ImageIcon, Hash, CheckCircle2 } from 'lucide-react';
+import { ShoppingBag, AlertCircle, ExternalLink, User, LogOut, Mail, Lock, Chrome, X, Gift, Phone, Image as ImageIcon, Hash, CheckCircle2, LayoutDashboard, Users, ShoppingCart, ArrowLeft, Trash2, Eye } from 'lucide-react';
 import { 
   onAuthStateChanged, 
   signInWithPopup, 
@@ -14,7 +14,7 @@ import {
   signInWithEmailAndPassword,
   User as FirebaseUser
 } from 'firebase/auth';
-import { doc, setDoc, getDoc, serverTimestamp, collection, addDoc } from 'firebase/firestore';
+import { doc, setDoc, getDoc, serverTimestamp, collection, addDoc, onSnapshot, query, orderBy, limit, deleteDoc, updateDoc } from 'firebase/firestore';
 import { auth, db, googleProvider } from './firebase';
 
 // --- Types ---
@@ -28,6 +28,7 @@ interface Product {
 interface ProductCardProps {
   product: Product;
   index: number;
+  onBuy: (product: Product) => void;
 }
 
 const INITIAL_PRODUCTS: Product[] = [
@@ -48,6 +49,8 @@ const INITIAL_PRODUCTS: Product[] = [
 export default function App() {
   const [products] = useState<Product[]>(INITIAL_PRODUCTS);
   const [user, setUser] = useState<FirebaseUser | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [view, setView] = useState<'store' | 'admin'>('store');
   const [showAuthModal, setShowAuthModal] = useState<'login' | 'register' | null>(null);
   const [authReason, setAuthReason] = useState<string | null>(null);
   const [showClaimModal, setShowClaimModal] = useState<Product | 'manual' | null>(null);
@@ -57,8 +60,19 @@ export default function App() {
 
   // Auth State Listener
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+    const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       setUser(currentUser);
+      if (currentUser) {
+        const userDoc = await getDoc(doc(db, 'users', currentUser.uid));
+        if (userDoc.exists()) {
+          setIsAdmin(userDoc.data().role === 'admin' || currentUser.email === 'rdbms2019ce@gmail.com');
+        } else if (currentUser.email === 'rdbms2019ce@gmail.com') {
+          setIsAdmin(true);
+        }
+      } else {
+        setIsAdmin(false);
+        setView('store');
+      }
       setLoading(false);
       if (currentUser) setAuthReason(null);
     });
@@ -72,18 +86,26 @@ export default function App() {
       
       const userDoc = await getDoc(doc(db, 'users', user.uid));
       if (!userDoc.exists()) {
+        const role = user.email === 'rdbms2019ce@gmail.com' ? 'admin' : 'user';
         await setDoc(doc(db, 'users', user.uid), {
           uid: user.uid,
           email: user.email,
           displayName: user.displayName || 'Anonymous',
           createdAt: serverTimestamp(),
-          role: 'user'
+          role: role
         });
+        setIsAdmin(role === 'admin');
+      } else {
+        setIsAdmin(userDoc.data().role === 'admin' || user.email === 'rdbms2019ce@gmail.com');
       }
       setShowAuthModal(null);
       setAuthReason(null);
     } catch (error: any) {
-      setAuthError(error.message);
+      if (error.code === 'auth/network-request-failed') {
+        setAuthError("Network error: Please check your internet connection or disable any ad-blockers/VPNs that might be blocking Google services.");
+      } else {
+        setAuthError(error.message);
+      }
     }
   };
 
@@ -99,6 +121,26 @@ export default function App() {
     }
     setShowClaimModal(product);
   };
+
+  const handleBuyClick = async (product: Product) => {
+    try {
+      await addDoc(collection(db, 'orders'), {
+        productId: product.id,
+        productPrice: product.price,
+        userId: user?.uid || 'anonymous',
+        userEmail: user?.email || 'anonymous',
+        timestamp: serverTimestamp()
+      });
+      window.open(product.link, '_blank');
+    } catch (error) {
+      console.error("Error recording order:", error);
+      window.open(product.link, '_blank');
+    }
+  };
+
+  if (view === 'admin' && isAdmin) {
+    return <AdminDashboard onBack={() => setView('store')} />;
+  }
 
   return (
     <div className="min-h-screen bg-bg-warm text-text-dark font-sans selection:bg-accent-gold/20">
@@ -141,6 +183,15 @@ export default function App() {
                 )}
                 <span className="text-sm font-medium hidden sm:inline">{user.displayName || user.email}</span>
               </div>
+              {isAdmin && (
+                <button 
+                  onClick={() => setView('admin')}
+                  className="p-2 text-primary-warm hover:bg-primary-warm/10 rounded-full transition-colors"
+                  title="Admin Dashboard"
+                >
+                  <LayoutDashboard size={20} />
+                </button>
+              )}
               <button 
                 onClick={handleLogout}
                 className="text-red-500 hover:text-red-600 transition-colors p-1"
@@ -197,7 +248,7 @@ export default function App() {
         {products.length > 0 ? (
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6 md:gap-8">
             {products.map((product, index) => (
-              <ProductCard key={index} product={product} index={index} />
+              <ProductCard key={index} product={product} index={index} onBuy={handleBuyClick} />
             ))}
           </div>
         ) : (
@@ -583,7 +634,11 @@ function AuthForm({ type, onSuccess, onError }: { type: 'login' | 'register', on
       }
       onSuccess();
     } catch (error: any) {
-      onError(error.message);
+      if (error.code === 'auth/network-request-failed') {
+        onError("Network error: Please check your internet connection or disable any ad-blockers/VPNs.");
+      } else {
+        onError(error.message);
+      }
     } finally {
       setLoading(false);
     }
@@ -646,7 +701,7 @@ function AuthForm({ type, onSuccess, onError }: { type: 'login' | 'register', on
   );
 }
 
-const ProductCard: React.FC<ProductCardProps> = ({ product, index }) => {
+const ProductCard: React.FC<ProductCardProps> = ({ product, index, onBuy }) => {
   const [imgSrc, setImgSrc] = useState(product.image);
   const fallbackImg = "https://picsum.photos/seed/ethnic/400/600?blur=2";
 
@@ -677,17 +732,282 @@ const ProductCard: React.FC<ProductCardProps> = ({ product, index }) => {
         </div>
         
         <div className="space-y-2">
-          <a
-            href={product.link}
-            target="_blank"
-            rel="noopener noreferrer"
+          <button
+            onClick={() => onBuy(product)}
             className="w-full bg-gradient-to-r from-primary-warm to-orange-600 text-white py-2.5 rounded-xl font-bold text-[13px] hover:shadow-lg hover:scale-[1.02] active:scale-95 transition-all text-center flex items-center justify-center gap-2"
           >
             Buy on Meesho
             <ExternalLink size={14} />
-          </a>
+          </button>
         </div>
       </div>
     </motion.div>
   );
 };
+
+function AdminDashboard({ onBack }: { onBack: () => void }) {
+  const [users, setUsers] = useState<any[]>([]);
+  const [claims, setClaims] = useState<any[]>([]);
+  const [orders, setOrders] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [activeTab, setActiveTab] = useState<'stats' | 'users' | 'claims'>('stats');
+
+  useEffect(() => {
+    const unsubUsers = onSnapshot(query(collection(db, 'users'), orderBy('createdAt', 'desc')), (snap) => {
+      setUsers(snap.docs.map(doc => ({ id: doc.id, ...doc.data() })));
+    });
+    const unsubClaims = onSnapshot(query(collection(db, 'cashback_claims'), orderBy('createdAt', 'desc')), (snap) => {
+      setClaims(snap.docs.map(doc => ({ id: doc.id, ...doc.data() })));
+    });
+    const unsubOrders = onSnapshot(collection(db, 'orders'), (snap) => {
+      setOrders(snap.docs.map(doc => ({ id: doc.id, ...doc.data() })));
+      setLoading(false);
+    });
+
+    return () => {
+      unsubUsers();
+      unsubClaims();
+      unsubOrders();
+    };
+  }, []);
+
+  const updateClaimStatus = async (id: string, status: string) => {
+    try {
+      await updateDoc(doc(db, 'cashback_claims', id), { status });
+    } catch (error) {
+      console.error("Error updating claim:", error);
+    }
+  };
+
+  const deleteClaim = async (id: string) => {
+    if (window.confirm("Are you sure you want to delete this claim?")) {
+      try {
+        await deleteDoc(doc(db, 'cashback_claims', id));
+      } catch (error) {
+        console.error("Error deleting claim:", error);
+      }
+    }
+  };
+
+  const getOrderCount = (productId: string) => {
+    return orders.filter(o => o.productId === productId).length;
+  };
+
+  return (
+    <div className="min-h-screen bg-bg-warm font-sans">
+      <header className="bg-white border-b border-border-warm py-4 px-6 sticky top-0 z-50 flex items-center justify-between shadow-sm">
+        <div className="flex items-center gap-4">
+          <button onClick={onBack} className="p-2 hover:bg-bg-warm rounded-full transition-colors text-text-muted">
+            <ArrowLeft size={20} />
+          </button>
+          <h1 className="text-xl font-serif font-bold text-primary-warm">Admin Dashboard</h1>
+        </div>
+        <div className="flex bg-bg-warm p-1 rounded-xl border border-border-warm">
+          <button 
+            onClick={() => setActiveTab('stats')}
+            className={`px-4 py-1.5 rounded-lg text-sm font-bold transition-all ${activeTab === 'stats' ? 'bg-white text-primary-warm shadow-sm' : 'text-text-muted hover:text-text-dark'}`}
+          >
+            Stats
+          </button>
+          <button 
+            onClick={() => setActiveTab('users')}
+            className={`px-4 py-1.5 rounded-lg text-sm font-bold transition-all ${activeTab === 'users' ? 'bg-white text-primary-warm shadow-sm' : 'text-text-muted hover:text-text-dark'}`}
+          >
+            Users
+          </button>
+          <button 
+            onClick={() => setActiveTab('claims')}
+            className={`px-4 py-1.5 rounded-lg text-sm font-bold transition-all ${activeTab === 'claims' ? 'bg-white text-primary-warm shadow-sm' : 'text-text-muted hover:text-text-dark'}`}
+          >
+            Claims
+          </button>
+        </div>
+      </header>
+
+      <main className="max-w-7xl mx-auto p-6">
+        {loading ? (
+          <div className="flex items-center justify-center py-24">
+            <div className="w-12 h-12 border-4 border-primary-warm border-t-transparent rounded-full animate-spin"></div>
+          </div>
+        ) : (
+          <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
+            {activeTab === 'stats' && (
+              <div className="space-y-8">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                  <div className="bg-white p-6 rounded-3xl border border-border-warm shadow-sm">
+                    <div className="flex items-center gap-4 mb-4">
+                      <div className="p-3 bg-blue-50 text-blue-600 rounded-2xl"><Users size={24} /></div>
+                      <h3 className="font-bold text-text-muted uppercase text-xs tracking-widest">Total Users</h3>
+                    </div>
+                    <p className="text-4xl font-serif font-bold text-text-dark">{users.length}</p>
+                  </div>
+                  <div className="bg-white p-6 rounded-3xl border border-border-warm shadow-sm">
+                    <div className="flex items-center gap-4 mb-4">
+                      <div className="p-3 bg-green-50 text-green-600 rounded-2xl"><ShoppingCart size={24} /></div>
+                      <h3 className="font-bold text-text-muted uppercase text-xs tracking-widest">Total Orders</h3>
+                    </div>
+                    <p className="text-4xl font-serif font-bold text-text-dark">{orders.length}</p>
+                  </div>
+                  <div className="bg-white p-6 rounded-3xl border border-border-warm shadow-sm">
+                    <div className="flex items-center gap-4 mb-4">
+                      <div className="p-3 bg-orange-50 text-orange-600 rounded-2xl"><Gift size={24} /></div>
+                      <h3 className="font-bold text-text-muted uppercase text-xs tracking-widest">Cashback Claims</h3>
+                    </div>
+                    <p className="text-4xl font-serif font-bold text-text-dark">{claims.length}</p>
+                  </div>
+                </div>
+
+                <div className="bg-white rounded-3xl border border-border-warm shadow-sm overflow-hidden">
+                  <div className="p-6 border-b border-border-warm">
+                    <h3 className="font-serif font-bold text-lg">Product Performance (Clicks)</h3>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="bg-bg-warm">
+                          <th className="p-4 text-xs font-bold uppercase text-text-muted tracking-widest">Product ID</th>
+                          <th className="p-4 text-xs font-bold uppercase text-text-muted tracking-widest">Price</th>
+                          <th className="p-4 text-xs font-bold uppercase text-text-muted tracking-widest">Total Clicks</th>
+                          <th className="p-4 text-xs font-bold uppercase text-text-muted tracking-widest">Conversion Rate</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {INITIAL_PRODUCTS.map(p => {
+                          const count = getOrderCount(p.id);
+                          const claimCount = claims.filter(c => c.productId === p.id).length;
+                          return (
+                            <tr key={p.id} className="border-b border-border-warm hover:bg-bg-warm/50 transition-colors">
+                              <td className="p-4 font-bold text-primary-warm">{p.id}</td>
+                              <td className="p-4 text-text-muted">{p.price}</td>
+                              <td className="p-4 font-bold">{count}</td>
+                              <td className="p-4">
+                                <div className="flex items-center gap-2">
+                                  <div className="flex-1 h-2 bg-bg-warm rounded-full overflow-hidden">
+                                    <div 
+                                      className="h-full bg-green-500" 
+                                      style={{ width: `${count > 0 ? (claimCount / count) * 100 : 0}%` }}
+                                    />
+                                  </div>
+                                  <span className="text-xs font-bold text-text-muted">
+                                    {count > 0 ? ((claimCount / count) * 100).toFixed(1) : 0}%
+                                  </span>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'users' && (
+              <div className="bg-white rounded-3xl border border-border-warm shadow-sm overflow-hidden">
+                <div className="p-6 border-b border-border-warm">
+                  <h3 className="font-serif font-bold text-lg">Registered Users</h3>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="bg-bg-warm">
+                        <th className="p-4 text-xs font-bold uppercase text-text-muted tracking-widest">Name</th>
+                        <th className="p-4 text-xs font-bold uppercase text-text-muted tracking-widest">Email</th>
+                        <th className="p-4 text-xs font-bold uppercase text-text-muted tracking-widest">Role</th>
+                        <th className="p-4 text-xs font-bold uppercase text-text-muted tracking-widest">Joined</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {users.map(u => (
+                        <tr key={u.id} className="border-b border-border-warm hover:bg-bg-warm/50 transition-colors">
+                          <td className="p-4 font-bold">{u.displayName}</td>
+                          <td className="p-4 text-text-muted">{u.email}</td>
+                          <td className="p-4">
+                            <span className={`px-2 py-1 rounded-lg text-[10px] font-bold uppercase tracking-widest ${u.role === 'admin' ? 'bg-purple-100 text-purple-600' : 'bg-blue-100 text-blue-600'}`}>
+                              {u.role}
+                            </span>
+                          </td>
+                          <td className="p-4 text-text-muted text-sm">
+                            {u.createdAt?.toDate().toLocaleDateString()}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'claims' && (
+              <div className="space-y-6">
+                <div className="bg-white rounded-3xl border border-border-warm shadow-sm overflow-hidden">
+                  <div className="p-6 border-b border-border-warm">
+                    <h3 className="font-serif font-bold text-lg">Cashback Claims</h3>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="bg-bg-warm">
+                          <th className="p-4 text-xs font-bold uppercase text-text-muted tracking-widest">Product</th>
+                          <th className="p-4 text-xs font-bold uppercase text-text-muted tracking-widest">WhatsApp</th>
+                          <th className="p-4 text-xs font-bold uppercase text-text-muted tracking-widest">Status</th>
+                          <th className="p-4 text-xs font-bold uppercase text-text-muted tracking-widest">Image</th>
+                          <th className="p-4 text-xs font-bold uppercase text-text-muted tracking-widest">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {claims.map(c => (
+                          <tr key={c.id} className="border-b border-border-warm hover:bg-bg-warm/50 transition-colors">
+                            <td className="p-4">
+                              <p className="font-bold text-primary-warm">{c.productId}</p>
+                              <p className="text-xs text-text-muted">₹{c.productPrice}</p>
+                            </td>
+                            <td className="p-4 font-medium">{c.whatsappNumber}</td>
+                            <td className="p-4">
+                              <select 
+                                value={c.status}
+                                onChange={(e) => updateClaimStatus(c.id, e.target.value)}
+                                className={`px-2 py-1 rounded-lg text-[10px] font-bold uppercase tracking-widest outline-none border-none cursor-pointer ${
+                                  c.status === 'pending' ? 'bg-orange-100 text-orange-600' : 
+                                  c.status === 'approved' ? 'bg-green-100 text-green-600' : 
+                                  'bg-red-100 text-red-600'
+                                }`}
+                              >
+                                <option value="pending">Pending</option>
+                                <option value="approved">Approved</option>
+                                <option value="rejected">Rejected</option>
+                              </select>
+                            </td>
+                            <td className="p-4">
+                              <button 
+                                onClick={() => window.open(c.productImage, '_blank')}
+                                className="p-2 text-blue-500 hover:bg-blue-50 rounded-lg transition-colors"
+                                title="View Image"
+                              >
+                                <Eye size={18} />
+                              </button>
+                            </td>
+                            <td className="p-4">
+                              <button 
+                                onClick={() => deleteClaim(c.id)}
+                                className="p-2 text-red-500 hover:bg-red-50 rounded-lg transition-colors"
+                                title="Delete Claim"
+                              >
+                                <Trash2 size={18} />
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            )}
+          </motion.div>
+        )}
+      </main>
+    </div>
+  );
+}

@@ -64,5 +64,10 @@ service cloud.firestore {
       allow create: if isAuthenticated() && isValidClaim(request.resource.data);
       allow update, delete: if isAdmin();
     }
+
+    match /orders/{orderId} {
+      allow read: if isAdmin();
+      allow create: if true; // Allow anyone to record a click/order attempt
+    }
   }
 }
