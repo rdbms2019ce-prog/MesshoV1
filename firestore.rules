@@ -1,0 +1,68 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: users
+    // Document ID: userId (Auth UID)
+    // Fields:
+    //   - uid: string (required)
+    //   - email: string (required)
+    //   - displayName: string (required)
+    //   - createdAt: timestamp (required)
+    //   - role: string (required, user|admin)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() &&
+        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin' ||
+         (request.auth.token.email == "rdbms2019ce@gmail.com" && request.auth.token.email_verified == true));
+    }
+
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'createdAt', 'role']) &&
+             data.uid is string && data.uid == request.auth.uid &&
+             data.email is string && data.email.size() < 100 &&
+             data.displayName is string && data.displayName.size() < 100 &&
+             data.role in ['user', 'admin'];
+    }
+
+    function isValidClaim(data) {
+      return data.keys().hasAll(['userId', 'productId', 'productPrice', 'productImage', 'whatsappNumber', 'status', 'createdAt']) &&
+             data.userId == request.auth.uid &&
+             data.productId is string && data.productId.size() > 0 &&
+             data.productPrice is string && data.productPrice.size() > 0 &&
+             data.productImage is string && data.productImage.size() > 0 &&
+             data.whatsappNumber is string && data.whatsappNumber.matches("^\\+?[0-9]{10,15}$") &&
+             data.status == 'pending';
+    }
+
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow create: if isAuthenticated() && isValidUser(request.resource.data) && 
+                    (request.resource.data.role == 'user' || isAdmin());
+      allow update: if isOwner(userId) && isValidUser(request.resource.data) && 
+                    request.resource.data.role == resource.data.role;
+    }
+
+    match /cashback_claims/{claimId} {
+      allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isAuthenticated() && isValidClaim(request.resource.data);
+      allow update, delete: if isAdmin();
+    }
+  }
+}

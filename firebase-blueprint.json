@@ -1,0 +1,42 @@
+{
+  "entities": {
+    "users": {
+      "title": "User",
+      "description": "User registration data",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID" },
+        "email": { "type": "string", "format": "email", "description": "User email" },
+        "displayName": { "type": "string", "description": "User display name" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Account creation time" },
+        "role": { "type": "string", "enum": ["user", "admin"], "description": "User role" }
+      },
+      "required": ["uid", "email", "displayName", "createdAt"]
+    },
+    "cashback_claims": {
+      "title": "Cashback Claim",
+      "description": "User submission for ₹20 cashback",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "UID of the user who claimed" },
+        "productId": { "type": "string", "description": "ID of the purchased product" },
+        "productPrice": { "type": "string", "description": "Price of the product" },
+        "productImage": { "type": "string", "description": "URL or Base64 of the product image/screenshot" },
+        "whatsappNumber": { "type": "string", "description": "User's WhatsApp number" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"], "description": "Claim status" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Submission time" }
+      },
+      "required": ["userId", "productId", "productPrice", "productImage", "whatsappNumber", "status", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "users",
+      "description": "User profile documents"
+    },
+    "/cashback_claims/{claimId}": {
+      "schema": "cashback_claims",
+      "description": "Cashback claim submissions"
+    }
+  }
+}

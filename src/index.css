@@ -1,0 +1,15 @@
+@import url('https://fonts.googleapis.com/css2?family=Georgia&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Helvetica Neue", Arial, sans-serif;
+  --font-serif: "Georgia", serif;
+
+  --color-primary-warm: #8d5d46;
+  --color-accent-gold: #c5a059;
+  --color-bg-warm: #fcf9f5;
+  --color-card-bg: #ffffff;
+  --color-text-dark: #2d241e;
+  --color-text-muted: #7a6e65;
+  --color-border-warm: #eee4dc;
+}
